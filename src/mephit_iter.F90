@@ -1152,7 +1152,8 @@ contains
       end if
     end if
 
-    ! hack: overwrite to save only last iteration step
+    ! perf test: no per-call debug output (was: overwrite to save only last iteration step)
+    if (debug_initial) then
     if (apply_damping) then
         call perteq_write('("debug_KiLCA_final/", a, "_incl")', &
           ' from iMHD including damping', parcurrmn = perteq%jnpar_B0)
@@ -1160,6 +1161,7 @@ contains
         call perteq_write('("debug_KiLCA_final/", a, "_excl")', &
           ' from iMHD excluding damping', parcurrmn = perteq%jnpar_B0)
       end if
+    end if
 
     select case (conf%currn_model)
     case (currn_model_mhd)
@@ -1189,13 +1191,15 @@ contains
       call perteq_write('("debug_KiLCA/", a, "_total")', &
         ' including KiLCA current', parcurrmn = perteq%jnpar_B0)
     end if
-    ! hack: overwrite to save only last iteration step
+    ! perf test: no per-call debug output (was: overwrite to save only last iteration step)
+    if (debug_initial) then
     call debug_MDE("debug_MDE_final", perteq%pn, perteq%Bn, perteq%jn, perteq%jnpar_B0)
     call polmodes_write(resonant_jmnpar_over_Bmod, datafile, &
         'debug_KiLCA_final/jmnpar_Bmod_KiLCA', &
         'parallel current density from KiLCA', 's^-1')  ! SI: H^-1
     call perteq_write('("debug_KiLCA_final/", a, "_total")', &
         ' including KiLCA current', parcurrmn = perteq%jnpar_B0)
+    end if
 
     call polmodes_deinit(resonant_jmnpar_over_Bmod)
     call L1_deinit(resonant_jnpar_over_Bmod)
