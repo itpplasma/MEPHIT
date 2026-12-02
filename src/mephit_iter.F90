@@ -400,8 +400,18 @@ contains
     complex(dp), intent(in) :: vec(:)
     complex(dp) :: precond_apply(size(vec))
 
-    precond_apply = matmul(precond%eigvecs(:, 1:precond%nritz), matmul(precond%Lr, &
-      matmul(transpose(conjg(precond%eigvecs(:, 1:precond%nritz))), vec)))
+    complex(dp) :: coeff(precond%nritz)
+    integer :: i
+
+    ! project onto the eigenvectors without a conjugate-transposed copy of them
+    do i = 1, precond%nritz
+      coeff(i) = dot_product(precond%eigvecs(:, i), vec)
+    end do
+    coeff = matmul(precond%Lr, coeff)
+    precond_apply = (0d0, 0d0)
+    do i = 1, precond%nritz
+      precond_apply = precond_apply + coeff(i) * precond%eigvecs(:, i)
+    end do
   end function precond_apply
 
   subroutine precond_compute(precond, perteq, fdm, flr2, kim)
@@ -463,12 +473,16 @@ contains
       if (precond%nritz > 0) then
         allocate(precond%Lr(precond%nritz, precond%nritz), Yr(precond%nritz, precond%nritz))
         Yr = (0d0, 0d0)
+        ! Gram matrix of the eigenvectors (Hermitian), then scaled by (lambda_j - 1)
         do i = 1, precond%nritz
           Yr(i, i) = (1d0, 0d0)
-          do j = 1, precond%nritz
-            precond%Lr(i, j) = sum(conjg(precond%eigvecs(:, i)) * &
-              precond%eigvecs(:, j)) * (eigvals(j) - (1d0, 0d0))
+          do j = i, precond%nritz
+            precond%Lr(i, j) = dot_product(precond%eigvecs(:, i), precond%eigvecs(:, j))
+            precond%Lr(j, i) = conjg(precond%Lr(i, j))
           end do
+        end do
+        do j = 1, precond%nritz
+          precond%Lr(:, j) = precond%Lr(:, j) * (eigvals(j) - (1d0, 0d0))
         end do
         allocate(ipiv(precond%nritz))
         call zgesv(precond%nritz, precond%nritz, precond%Lr, &
