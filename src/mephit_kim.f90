@@ -6,6 +6,7 @@ module mephit_kim
   private
 
   public :: kim_t, kim_mode_t, kim_init, kim_deinit, compute_kim_current
+  public :: kim_periodic_drive, kim_kernel_radial_field
 
   type :: kim_mode_t
     integer :: mpol = 0
@@ -72,6 +73,31 @@ module mephit_kim
   real(dp), parameter :: pi = 4d0 * atan(1d0)
 
 contains
+
+  !> KIM's drive B_r / B_0 from MEPHIT's B^psi / B^phi. KIM's radial field B_r is the
+  !> component along the outward e_r of r_eff and B_0 = |F| / R_O. Along a field line
+  !> dr_eff / dphi = (dr_eff/dpsi) B^psi / B^phi with the signed dr_eff/dpsi = sgn_dpsi
+  !> |dr_eff/dpsi|, and dz = R_O dphi with B_z = F / R_O, so
+  !>   B_r / B_0 = sgn_dpsi sign(F) (B^psi / B^phi) |dr_eff/dpsi| / R_O.
+  pure elemental function kim_periodic_drive(Bpsi_over_Bphi, dr_dpsi_abs, sgn_dpsi, F, R_O) &
+    result(drive)
+    complex(dp), intent(in) :: Bpsi_over_Bphi
+    real(dp), intent(in) :: dr_dpsi_abs, F, R_O
+    integer, intent(in) :: sgn_dpsi
+    complex(dp) :: drive
+
+    drive = Bpsi_over_Bphi * (sgn_dpsi * sign(1d0, F) * dr_dpsi_abs / R_O)
+  end function kim_periodic_drive
+
+  !> KIM's B_r from coeff_rad / gpec_jacfac = <|J| B.grad psi> / <|J| |grad psi|>. grad psi
+  !> points along sgn_dpsi e_r, so this ratio is sgn_dpsi B_r.
+  pure elemental function kim_kernel_radial_field(coeff_rad_over_jacfac, sgn_dpsi) result(Br)
+    complex(dp), intent(in) :: coeff_rad_over_jacfac
+    integer, intent(in) :: sgn_dpsi
+    complex(dp) :: Br
+
+    Br = sgn_dpsi * coeff_rad_over_jacfac
+  end function kim_kernel_radial_field
 
   ! === FILE I/O (TEXT FORMAT) ===
 
@@ -840,14 +866,11 @@ contains
   !> Parallel current of the resonant harmonics from the periodic KIM response.
   !>
   !> KIM's drive is the radial field-line excursion (B_r / B_0) d/dr of the
-  !> equilibrium. Along a field line of this equilibrium, d r_eff / d phi =
-  !> (dr_eff/dpsi) B^psi / B^phi, and KIM's cylinder has dz = R_O dphi, so the
-  !> FLR2 drive B^psi / B^phi corresponds to
+  !> equilibrium; the FLR2 drive B^psi / B^phi corresponds to B_r / B_0 of
+  !> kim_periodic_drive (signed dr_eff/dpsi and B_z = F / R_O, B_0 = |F| / R_O).
   !>
-  !>   B_r / B_0 = (B^psi / B^phi) |dr_eff/dpsi| / R_O.
-  !>
-  !> KIM's response is per unit B_r with B_0 = F / R_O, so j_par / B_0 is the
-  !> response times (B^psi / B^phi) |dr_eff/dpsi| / R_O; B_0 cancels. KIM takes
+  !> KIM's response is per unit B_r, so j_par / B_0 is the response times
+  !> B_r / B_0; B_0 cancels. KIM takes
   !> B_r constant over its window (constant-psi approximation); evaluating the
   !> product with the local B_r keeps the B_r gradient term outside the layer.
   !> The current is set only inside the unmodified window core.
@@ -897,14 +920,16 @@ contains
         call resample1d(fs_half%psi, Bmnrho_over_B0theta / fs_half%q * &
           equil%cocos%sgn_dpsi, fs%psi(1:), rtemp, 3)
         Bmnpsi_over_B0phi%Im = rtemp
-        drive(:) = Bmnpsi_over_B0phi * pm%dr_dpsi(1:) / mesh%R_O
+        drive(:) = kim_periodic_drive(Bmnpsi_over_B0phi, pm%dr_dpsi(1:), &
+          equil%cocos%sgn_dpsi, fs%F(1:), mesh%R_O)
         if (logger%debug) then
           ! B_r handed to KIM against the B^psi / <|grad psi|> of the kernel coupling
           kf = mesh%res_ind(m)
           write (logger%msg, '("KIM periodic m = ", i0, ": B_r(res) = ", 2es12.4, &
             &" G, coeff_rad / gpec_jacfac = ", 2es12.4, " G")') m, &
             drive(kf) * abs(fs%F(kf)) / mesh%R_O, &
-            Bmn%coeff_rad(m_res, kf) / mesh%gpec_jacfac(kf)
+            kim_kernel_radial_field(Bmn%coeff_rad(m_res, kf) / mesh%gpec_jacfac(kf), &
+            equil%cocos%sgn_dpsi)
           call logger%write_msg
         end if
 
@@ -1079,8 +1104,8 @@ contains
         jpar_B0_kim(kim%modes(m)%npts))
 
       ! Physical radial field harmonic for the KAMEL kernel (absolute Gauss).
-      ! Br = coeff_rad / gpec_jacfac = (sqrt_g B^psi) / <sqrt_g |grad psi|> =
-      ! B^psi / |grad psi| = physical perpendicular field -- the same
+      ! Br = sgn_dpsi coeff_rad / gpec_jacfac = sgn_dpsi (sqrt_g B^psi) / <sqrt_g |grad psi|>
+      ! = sgn_dpsi B^psi / |grad psi| = physical radial field along e_r -- the same
       ! metric-correct normalization MEPHIT uses for the GPEC resonant field.
       ! The previous ad-hoc dr_dpsi_pol*F/R_O conversion mis-normalized Br by
       ! ~R_O (verified against gpec_jacfac), inflating the KIM current ~100x.
@@ -1092,7 +1117,7 @@ contains
         call resample1d(fs_half%psi, tmp, fs%psi(1:), Br_re, 3)
         tmp = Bmn%coeff_rad(m_res, :)%im / mesh%gpec_jacfac(:)
         call resample1d(fs_half%psi, tmp, fs%psi(1:), Br_im, 3)
-        Br_mephit = cmplx(Br_re, Br_im, dp)
+        Br_mephit = kim_kernel_radial_field(cmplx(Br_re, Br_im, dp), equil%cocos%sgn_dpsi)
 
         ! Interpolate from MEPHIT's r_eff to KIM's xl_grid
         call interp_linear_complex(kim%modes(m)%r_eff(1:), Br_mephit, &
