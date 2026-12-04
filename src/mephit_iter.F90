@@ -1,7 +1,7 @@
 module mephit_iter
   use iso_fortran_env, only: dp => real64
   use iso_c_binding, only: c_ptr
-  use mephit_pert, only: L1_t, RT0_t
+  use mephit_pert, only: L1_t, RT0_t, polmodes_t
 
   implicit none
 
@@ -114,6 +114,13 @@ module mephit_iter
 end interface
 
   type(c_ptr) :: maxwell_solver
+
+  !> Kept by compute_currn while perteq_iterate runs, for the debug_KiLCA_final and
+  !> debug_MDE_final output, which is written once after the iterations: the ideal-MHD parallel
+  !> current before the resonant current is added, and the resonant current.
+  logical :: keep_last_currn = .false.
+  type(L1_t) :: last_jnpar_B0_mhd
+  type(polmodes_t) :: last_resonant_jmnpar_over_Bmod
 
 contains
 
@@ -584,6 +591,7 @@ contains
       call RT0_tor_comp_from_zero_div(perteq%Bn)
     end if
     niter = maxiter
+    keep_last_currn = .true.
     do kiter = 0, maxiter
       write (logger%msg, '("Iteration ", i2, " of ", i2)') kiter, maxiter
       if (logger%info) call logger%write_msg
@@ -628,6 +636,9 @@ contains
         presmn = perteq%pn, parcurrmn = perteq%jnpar_B0, Ires = perteq%jnpar_B0, &
         currmn = perteq%jn, magfmn = perteq%Bn)
     end do
+    keep_last_currn = .false.
+    ! the last compute_currn call saw the field Bn_prev of the last iteration
+    call write_final_currn_debug(perteq, Bn_prev)
     rel_err = L2int_Bn_diff(niter) / L2int_Bnvac
     write (logger%msg, '("Relative error after ", i0, " iterations: ", es24.16e3)') &
       niter, rel_err
@@ -671,6 +682,32 @@ contains
     call RT0_deinit(Bn_prev)
     call RT0_deinit(Bn_diff)
   end subroutine perteq_iterate
+
+  !> Current of the last iteration step: debug_KiLCA_final (ideal-MHD parallel current, resonant
+  !> current, total) and debug_MDE_final, as written by every compute_currn call before, of which
+  !> the last one remained.
+  subroutine write_final_currn_debug(perteq, Bn)
+    use mephit_conf, only: conf, datafile
+    use mephit_pert, only: polmodes_write, polmodes_deinit, L1_deinit
+    type(perteq_t), intent(in) :: perteq
+    type(RT0_t), intent(in) :: Bn
+
+    if (conf%damp) then
+      call perteq_write('("debug_KiLCA_final/", a, "_incl")', &
+        ' from iMHD including damping', parcurrmn = last_jnpar_B0_mhd)
+    else
+      call perteq_write('("debug_KiLCA_final/", a, "_excl")', &
+        ' from iMHD excluding damping', parcurrmn = last_jnpar_B0_mhd)
+    end if
+    call debug_MDE("debug_MDE_final", perteq%pn, Bn, perteq%jn, perteq%jnpar_B0)
+    call polmodes_write(last_resonant_jmnpar_over_Bmod, datafile, &
+      'debug_KiLCA_final/jmnpar_Bmod_KiLCA', &
+      'parallel current density from KiLCA', 's^-1')  ! SI: H^-1
+    call perteq_write('("debug_KiLCA_final/", a, "_total")', &
+      ' including KiLCA current', parcurrmn = perteq%jnpar_B0)
+    call L1_deinit(last_jnpar_B0_mhd)
+    call polmodes_deinit(last_resonant_jmnpar_over_Bmod)
+  end subroutine write_final_currn_debug
 
   subroutine debug_initial_iteration(perteq, fdm, flr2, kim)
     use mephit_conf, only: conf
@@ -1166,16 +1203,7 @@ contains
       end if
     end if
 
-    ! perf test: no per-call debug output (was: overwrite to save only last iteration step)
-    if (debug_initial) then
-    if (apply_damping) then
-        call perteq_write('("debug_KiLCA_final/", a, "_incl")', &
-          ' from iMHD including damping', parcurrmn = perteq%jnpar_B0)
-      else
-        call perteq_write('("debug_KiLCA_final/", a, "_excl")', &
-          ' from iMHD excluding damping', parcurrmn = perteq%jnpar_B0)
-      end if
-    end if
+    if (keep_last_currn) last_jnpar_B0_mhd = perteq%jnpar_B0
 
     select case (conf%currn_model)
     case (currn_model_mhd)
@@ -1205,15 +1233,7 @@ contains
       call perteq_write('("debug_KiLCA/", a, "_total")', &
         ' including KiLCA current', parcurrmn = perteq%jnpar_B0)
     end if
-    ! perf test: no per-call debug output (was: overwrite to save only last iteration step)
-    if (debug_initial) then
-    call debug_MDE("debug_MDE_final", perteq%pn, perteq%Bn, perteq%jn, perteq%jnpar_B0)
-    call polmodes_write(resonant_jmnpar_over_Bmod, datafile, &
-        'debug_KiLCA_final/jmnpar_Bmod_KiLCA', &
-        'parallel current density from KiLCA', 's^-1')  ! SI: H^-1
-    call perteq_write('("debug_KiLCA_final/", a, "_total")', &
-        ' including KiLCA current', parcurrmn = perteq%jnpar_B0)
-    end if
+    if (keep_last_currn) last_resonant_jmnpar_over_Bmod = resonant_jmnpar_over_Bmod
 
     call polmodes_deinit(resonant_jmnpar_over_Bmod)
     call L1_deinit(resonant_jnpar_over_Bmod)
