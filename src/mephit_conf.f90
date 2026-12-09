@@ -21,7 +21,8 @@ module mephit_conf
     curr_prof_ps, curr_prof_rot, curr_prof_geqdsk, &
     q_prof_flux, q_prof_rot, q_prof_geqdsk, &
     vac_src_nemov, vac_src_gpec, vac_src_fourier, vac_src_vecpot, &
-    currn_model_mhd, currn_model_kilca, currn_model_zero, &
+    currn_model_mhd, currn_model_kilca, currn_model_zero, currn_model_kim, &
+    kim_coupling_kernel, kim_coupling_periodic, &
     refinement_scheme_geometric, refinement_scheme_gaussian, &
     transition_func_none, transition_func_heaviside, transition_func_smooth
 
@@ -56,6 +57,10 @@ module mephit_conf
   integer, parameter :: currn_model_mhd = 0    !< response current from iMHD model
   integer, parameter :: currn_model_kilca = 1  !< response current from KiLCA model
   integer, parameter :: currn_model_zero = 2   !< zero response current
+  integer, parameter :: currn_model_kim = 3    !< response current from KIM integral kernels
+
+  integer, parameter :: kim_coupling_kernel = 0    !< KIM response matrices on a global radial grid
+  integer, parameter :: kim_coupling_periodic = 1  !< KIM forced-periodicity response per unit B_r
 
   integer, parameter :: refinement_scheme_geometric = 0  !< radial refinement via geometric series
   integer, parameter :: refinement_scheme_gaussian = 1   !< radial refinement via sum of Gaussians
@@ -96,9 +101,35 @@ module mephit_conf
     !> #vac_src_gpec, #vac_src_fourier (default), and #vac_src_vecpot.
     integer :: vac_src = vac_src_fourier
 
-    !> Method to compute response current. Possible values are #currn_model_mhd (default)
-    !> and #currn_model_kilca.
+    !> Method to compute response current. Possible values are #currn_model_mhd (default),
+    !> #currn_model_kilca, and #currn_model_kim.
     integer :: currn_model = currn_model_mhd
+
+    !> Density rescaling factor for benchmarking KIM vs FLR2 in the large Debye
+    !> length limit. Scales charge density and parallel current by this factor
+    !> while leaving susceptibility functions and collision frequencies unchanged.
+    !> Default 1.0 (no rescaling). Set to e.g. 1e-6 for the large-lambda regime.
+    real(dp) :: density_rescale_factor = 1d0
+
+    !> FLR2 physics switches (real, 1.0 = on, 0.0 = off), mirroring the standalone
+    !> KiLCA-FLR2 config_switches module. All default to 1.0, reproducing the
+    !> previous hardwired behavior. switch_potential_* gate the ion/electron terms
+    !> in the FLR2 Poisson equation for Phi; switch_cur_* gate them in the parallel
+    !> current (multiplying alongside the per-mode *_current_factor arrays);
+    !> switch_flr_* gate the rho^2 (finite-Larmor-radius) corrections.
+    !> Used to build the electron-only, zero-FLR FLR2 benchmark against KIM.
+    real(dp) :: switch_flr_e = 1d0
+    real(dp) :: switch_flr_i = 1d0
+    real(dp) :: switch_cur_e = 1d0
+    real(dp) :: switch_cur_i = 1d0
+    real(dp) :: switch_potential_e = 1d0
+    real(dp) :: switch_potential_i = 1d0
+
+    !> Include the perturbed electrostatic potential Phi in the parallel response
+    !> current (1.0) or set it to zero (0.0). Applies to both FLR2 (maps to the
+    !> isw_Phi_m switch in flr2_response_current) and KIM (scales the solved
+    !> Phi before it enters j = M^-1 (K_j_phi Phi + K_j_B Br)). Default 1.0.
+    real(dp) :: switch_Phi = 1d0
 
     !> Method used for radial refinement. Possible values are #refinement_scheme_geometric
     !> (default) and #refinement_scheme_gaussian.
@@ -254,6 +285,18 @@ module mephit_conf
     !> topology assumed in KiLCA.
     integer :: kilca_scale_factor = 0
 
+    !> Path to directory containing KIM kernel data. For text files, expects per-mode
+    !> subdirectories (kim_m6/, kim_m7/, ...). For HDF5, expects per-mode files
+    !> (kim_m6.h5, kim_m7.h5, ...). Only used when currn_model == currn_model_kim.
+    character(len = 1024) :: kim_data_dir = ''
+
+    !> Form of the KIM data in #kim_data_dir. With #kim_coupling_periodic (default),
+    !> files kim_periodic_m6.h5, ... hold KIM's forced-periodicity response to a
+    !> unit radial field on the flux-surface geometry of this equilibrium. With
+    !> #kim_coupling_kernel, files kim_m6.h5, ... (or directories) hold the
+    !> response matrices of KIM's global electrostatic solver.
+    integer :: kim_coupling = kim_coupling_periodic
+
     !> Maximum number of eigenvectors to be exported for plotting. Defaults to 10.
     integer :: max_eig_out = 10
 
@@ -352,6 +395,14 @@ contains
     call h5_add(h5id_root, grp // '/q_prof', config%q_prof)
     call h5_add(h5id_root, grp // '/vac_src', config%vac_src)
     call h5_add(h5id_root, grp // '/currn_model', config%currn_model)
+    call h5_add(h5id_root, grp // '/density_rescale_factor', config%density_rescale_factor)
+    call h5_add(h5id_root, grp // '/switch_flr_e', config%switch_flr_e)
+    call h5_add(h5id_root, grp // '/switch_flr_i', config%switch_flr_i)
+    call h5_add(h5id_root, grp // '/switch_cur_e', config%switch_cur_e)
+    call h5_add(h5id_root, grp // '/switch_cur_i', config%switch_cur_i)
+    call h5_add(h5id_root, grp // '/switch_potential_e', config%switch_potential_e)
+    call h5_add(h5id_root, grp // '/switch_potential_i', config%switch_potential_i)
+    call h5_add(h5id_root, grp // '/switch_Phi', config%switch_Phi)
     call h5_add(h5id_root, grp // '/refinement_scheme', config%refinement_scheme)
     call h5_add(h5id_root, grp // '/nonres', config%nonres)
     call h5_add(h5id_root, grp // '/quad_avg', config%quad_avg)
@@ -407,6 +458,8 @@ contains
       comment = 'enable damping of Pfirsch-Schlueter current')
     call h5_add(h5id_root, grp // '/transition_func', config%transition_func, &
       comment = 'transition function between current contributions')
+    call h5_add(h5id_root, grp // '/kim_coupling', config%kim_coupling, &
+      comment = 'form of the KIM data: 0 response matrices, 1 periodic response')
     call h5_add(h5id_root, grp // '/resonance_sweep', config%resonance_sweep, &
       comment = 'number of points for sweep over electrical resonance')
     call h5_add(h5id_root, grp // '/offset_E_r', config%offset_E_r, &
