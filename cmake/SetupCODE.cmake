@@ -5,7 +5,7 @@
 #   -DLIBNEO_PATH=<dir>  local libneo source directory (empty = fetch from git)
 #   -DTRIANGLE_DIR=<dir>  prebuilt Triangle directory (see SetupTriangle)
 #   -DMFEM_DIR=<dir>      prebuilt MFEM directory (see SetupMFEM)
-set(LIBNEO_REF "aac3f9ef324d5ebab5a4ead26c504cd6548c1bee" CACHE STRING
+set(LIBNEO_REF "b57aa3e90975ecd580b693011bfee37fd4559184" CACHE STRING
     "libneo branch, tag, or SHA to fetch")
 set(LIBNEO_PATH "" CACHE PATH "local libneo source directory (empty = fetch from git)")
 # The fortio pinned by that libneo stops on any HDF5 dataset above 2 GiB because
