@@ -93,6 +93,7 @@ set(MEPHIT_FORTRAN_SRC_FILES
   src/mephit_mesh.F90
   src/mephit_pert.f90
   src/mephit_flr2.f90
+  src/mephit_kim.f90
   src/mephit_iter.F90
 )
 set_source_files_properties(src/mephit_test.f90 src/mephit_test_refine.f90 ${MEPHIT_FORTRAN_SRC_FILES}
@@ -140,7 +141,7 @@ target_link_libraries(mephit ${MEPHIT_LIBS})
 if(LEGACY_SUITESPARSE)
   target_link_libraries(mephit ${SUITESPARSE_LIBRARIES})
 else()
-  target_link_libraries(mephit SuiteSparse::umfpack)
+  target_link_libraries(mephit SuiteSparse::UMFPACK)
 endif()
 add_dependencies(mephit MFEM)
 target_include_directories(mephit PUBLIC ${MFEM_INCLUDE_DIRS})
@@ -171,6 +172,9 @@ if(BUILD_TESTING)
   add_executable(test_layer_width test/test_layer_width.f90)
   target_link_libraries(test_layer_width mephit)
   add_test(NAME layer_width COMMAND test_layer_width)
+  add_executable(test_kim_radial_field test/test_kim_radial_field.f90)
+  target_link_libraries(test_kim_radial_field mephit)
+  add_test(NAME kim_radial_field COMMAND test_kim_radial_field)
   add_executable(test_curr0_derivatives test/test_curr0_derivatives.f90)
   target_link_libraries(test_curr0_derivatives mephit)
   add_test(NAME curr0_derivatives COMMAND test_curr0_derivatives)
