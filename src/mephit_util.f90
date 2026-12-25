@@ -1170,7 +1170,10 @@ contains
       allocate(ritzvecs(k, nritz), eigvecs(ndim, nritz))
       call hessenberg_eigvecs(hmat(:k, :k), ritzvals(:k), selection(:k), ritzvecs, ierr)
       if (ierr < 0) return
-      eigvecs = matmul(qvecs(:, :k), ritzvecs)
+      ! column by column, so no temporary of the size of eigvecs is created
+      do j = 1, nritz
+        eigvecs(:, j) = matmul(qvecs(:, :k), ritzvecs(:, j))
+      end do
       deallocate(ritzvecs)
     end if
     deallocate(qvecs, hmat, ritzvals, progression, selection, converged)
